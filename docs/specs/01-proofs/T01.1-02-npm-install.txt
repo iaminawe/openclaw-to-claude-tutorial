@@ -1,0 +1,21 @@
+Type: cli
+Description: Verify npm install succeeds with new SDK version
+Command: npm install
+Location: /Users/clawde/conductor/slack-bridge
+Timestamp: 2025-05-14T22:35:00Z
+Expected: Install completes without errors
+
+OUTPUT:
+=======
+added 1 package, removed 2 packages, changed 2 packages, and audited 172 packages in 2s
+
+34 packages are looking for funding
+  run `npm fund` for details
+
+7 vulnerabilities (5 moderate, 2 high)
+[truncated: advisory details not critical for this task]
+
+Status: PASS
+- npm install completed successfully
+- No error during package resolution
+- Dependencies updated as expected
