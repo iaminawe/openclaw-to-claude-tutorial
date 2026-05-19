@@ -25,6 +25,7 @@ The original post-OpenClaw stack used the SDK as it existed in early April 2026.
 | **`startup()` pre-warm** | `slack-bridge/src/index.ts:235` | Pre-warms the SDK runtime after `app.start()` so the first Slack message doesn't pay cold-start. Logs elapsed ms; soft-fails on error. |
 | **`strictMcpConfig` for Angela** | `slack-bridge/src/config.ts` + `session-manager.ts` | Per-agent MCP allowlist via `AgentConfig.allowedMcpServers`. Angela = `["paperclip"]` only + `strictMcp: true` so she can't inherit anything from `~/.claude/settings.json`. |
 | **Per-thread cost cap** | `slack-bridge/src/config.ts` + `session-manager.ts` | `PER_THREAD_TOKEN_CAP` (env-overridable, default 5M) caps cumulative tokens per Slack thread since bridge boot. Captures usage from each `result` message; rejects new queries on capped threads with a friendly "start a new thread" reply. |
+| **Sandbox in dispatcher** | `paperclip-dispatcher/src/agent-options.ts` | `sandbox: { enabled: true, failIfUnavailable: false }` is now the default for every cron agent run. macOS Seatbelt filesystem jail + proxied network. Override per-run with `PAPERCLIP_SANDBOX=0`. |
 
 ## Still on the backlog
 
@@ -43,23 +44,13 @@ Storage is client-side. Note: this overlaps with Honcho — pick one as the prim
 
 **Effort:** ~3h
 
-### 2. Sandboxing for cron agents
-
-**Why it matters:** heartbeat-driven Paperclip cron agents run with full home-dir access. `sandbox: { enabled: true, failIfUnavailable: true }` jails them to `cwd` and routes network through a proxy allowlist.
-
-**Where:** `paperclip-dispatcher/src/agent-options.ts`. Test on `gmail-triage` first (lowest-stakes job).
-
-**Source:** [https://www.anthropic.com/engineering/claude-code-sandboxing](https://www.anthropic.com/engineering/claude-code-sandboxing)
-
-**Effort:** ~1h
-
-### 4. `/goal` for drain-the-queue jobs
+### 2. `/goal` for drain-the-queue jobs
 
 **Why it matters:** `gmail-triage` and `board-alerts` are "run once" today. A drain pattern ("keep going until the queue is empty") would let them clear backlogs in one launchd tick instead of waiting 30 min for the next one.
 
 **Effort:** ~2h
 
-### 5. Worktree isolation main ↔ angela
+### 3. Worktree isolation main ↔ angela
 
 **Status:** prototyped in `paperclip-dispatcher/src/worktree-dispatch.ts` but not yet wired into the bridge for the two interactive agents.
 
@@ -67,19 +58,19 @@ Storage is client-side. Note: this overlaps with Honcho — pick one as the prim
 
 **Effort:** ~2h to wire into bridge
 
-### 6. Hook event streaming into Slack (`includeHookEvents: true`)
+### 4. Hook event streaming into Slack (`includeHookEvents: true`)
 
 Renders PreToolUse / PostToolUse as collapsible Slack blocks ("🔧 Read paperclip://issue/PAP-39 …") so the user sees what the agent is doing in real time.
 
 **Effort:** ~4h
 
-### 9. OTEL trace propagation
+### 5. OTEL trace propagation
 
 Slack message → bridge → SDK → MCP → Paperclip → ConvergeKit MCP has no shared trace ID. SDK 0.2.113+ propagates spans; `agent_id` / `parent_agent_id` headers (Code 2.1.139+) let you attribute spend.
 
 **Effort:** ~6h
 
-### 10. Plugins / marketplaces — package the skills
+### 6. Plugins / marketplaces — package the skills
 
 Drop a `.claude-plugin/marketplace.json` at the root of `~/Work/clawd-workspace`. Get version pinning, the `/plugin` UI, and root-level `SKILL.md` surfaced as a skill.
 
@@ -89,58 +80,51 @@ Drop a `.claude-plugin/marketplace.json` at the root of `~/Work/clawd-workspace`
 
 These weren't on the original modernization plan but became visible after months of real use.
 
-### 11. PR descriptions don't reach Paperclip
+### 7. PR descriptions don't reach Paperclip — ✅ rule + audit shipped
 
-PRs sometimes contain literal text like *"⚠️ Board approval required before applying migrations to production"* (e.g. `ConvergeKit#76`) — but nothing files a corresponding Paperclip approval. The request never reaches `#board`, never appears in `board-alerts`, and can't be actioned via `approve PAP-XX`.
+**Status:** CLAUDE.md now has a "PR descriptions ≠ Paperclip approvals" rule that requires the agent opening such PRs to also file the matching Paperclip approval via the API. The `board-alerts-v2.md` heartbeat audits open PRs whose body asks for approval and cross-checks against pending Paperclip approvals to flag the gap. PR #76 was the original example; the retroactive approval was filed.
 
-**Two possible fixes:**
+**Still possible:** a GitHub PR-opened webhook that auto-files the approval would close the human-opened-PR case the rule can't catch.
 
-- A GitHub PR-opened webhook → Paperclip API that auto-files an approval when the body matches a phrase, OR
-- A CLAUDE.md rule that tells the agent opening such PRs to file the Paperclip approval explicitly via the `paperclip` MCP
+### 8. Stale BOARD-prefixed issues — ✅ audit shipped
 
-The second is cheaper and gets us 80% of the value. The first is the "right" answer if PRs are sometimes opened by humans.
+**Status:** `prompts/board-alerts-v2.md` now detects BOARD-prefixed issues left in `in_progress` or `blocked` longer than 24h and posts them to `#board` with a "close or escalate" hint.
 
-**Effort:** 1h either way
-
-### 12. Stale BOARD-prefixed issues
-
-BOARD pings are messages, not persistent tasks (per the 2026-04-03 protocol). But spot-checks still find BOARD issues left in `in_progress` or `blocked` for days. The board-alerts heartbeat should call them out, not just new approvals.
-
-**Fix:** add a "BOARD issues older than 24h still in_progress/blocked" check to `prompts/board-alerts-v2.md`.
-
-**Effort:** 30min
-
-### 13. PR check status is invisible to agents
+### 9. PR check status is invisible to agents
 
 `engineering-lead` heartbeat doesn't poll `gh pr checks` so a stuck PR (failing Vercel build, failing E2E) doesn't show up anywhere except GitHub. Add a `gh pr checks` poll to the engineering-lead prompt, or a small GitHub MCP that surfaces status.
 
 **Effort:** ~1h
 
-### 14. No PR ↔ Paperclip issue link surfaced in the UI
+### 10. No PR ↔ Paperclip issue link surfaced in the UI
 
 CON-XX is mentioned in PR titles but Paperclip doesn't display the related PR back in the issue view. The relationship is one-way text. Adding a `paperclip__link_pr` MCP tool + a renderer in the Paperclip UI closes the loop.
 
 **Effort:** ~3h
 
-### 15. CHANGELOG.md is 2.3 MB
+### 11. CHANGELOG.md / release.yml bloat — ✅ in flight
 
-Semantic-release feeds it unbounded. Either bucket by year, switch to `gh release` notes, or compact. Maintainability, not agents — but it's the kind of thing that bites later.
+**Status:** root-caused — `release.yml` was failing at the `@semantic-release/git` prepare step because (a) newer Actions runners don't ship a default `git user.email`/`user.name` and the `git commit` exits 1 silently, and (b) `GITHUB_TOKEN` can't push `[skip ci]` commits to a `main` branch with required status checks. Each release rewrote `CHANGELOG.md` from full history without bumping the version, producing 166 repeated `## 1.0.0 (...)` headers and a 2.3 MB file.
 
-**Effort:** ~1h
+**PRs landing the fix:**
+- [`ConvergeKit#77`](https://github.com/iaminawe/ConvergeKit/pull/77) — buckets old changelog as `CHANGELOG-2026.md`, starts fresh `CHANGELOG.md`
+- [`ConvergeKit#78`](https://github.com/iaminawe/ConvergeKit/pull/78) — adds git identity step + `secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN` resolution
 
-## Suggested order
+**You still need to create** a `RELEASE_TOKEN` repo secret (fine-grained PAT with `contents:write` + branch-protection bypass) for the version bump commit to actually reach `main`. Until then, tags and releases will land but `package.json` won't update on `main`.
 
-1. (2min) Fix `MEMORY.md:9` stale `~/.openclaw` path ✓ *done*
-2. (30min) Update this file ✓ *done*
-3. (30min) Add stale-BOARD audit to `board-alerts-v2.md`
-4. (1h) CLAUDE.md rule for PR-description → Paperclip approval (gap #11)
-5. (1h) Per-thread cost cap (item #7)
-6. (15min) `strict_mcp_config` for Angela (item #6)
-7. (15min) `startup()` pre-warm (item #2)
-8. (3h) Memory Tool with Honcho coordination (item #1)
-9. Bigger pieces: sandboxing, OTEL, worktree wiring, hook streaming
+## Suggested order — what's left
 
-Tier-1 of the *new* list (1–7) is ~3h total and closes the highest-value integration seams.
+Most of the Tier-1 list shipped in the 2026-05-19 audit pass. Remaining items in the order they'd be worth picking up:
+
+1. **Create `RELEASE_TOKEN` repo secret** — the one human-only prerequisite from gap #11. Until this exists, `package.json` version bumps stop at the runner.
+2. **(3h) Memory Tool wiring with Honcho coordination** (item #1) — needs the Honcho-vs-auto-memory decision (see `03-identity-memory.md`); the workspace-local vs cross-agent split is documented but not yet enforced in code.
+3. **(2h) `/goal` drain for `gmail-triage`** (item #2) — the only true drain candidate; `board-alerts` is state-based, not queue-based.
+4. **(2h) Worktree isolation main ↔ angela** (item #3) — touches Angela's persistent state, so plan a clean migration of her `memory/`.
+5. **(4h) Hook event streaming into Slack** (item #4) — high-visibility UX win once it's in.
+6. **(6h) OTEL trace propagation** (item #5) — biggest bite, biggest debugging payoff for the whole Slack → MCP → Paperclip chain.
+7. **(3h) Plugins / marketplaces** (item #6) — only worth doing once at least two of the agent stack's machines need the skills.
+
+Plus the still-open integration gaps in the section above (PR check status invisible to agents, no PR ↔ Paperclip linkage in the UI).
 
 ## Adoption checklist
 
