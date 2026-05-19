@@ -207,6 +207,23 @@ import { getActiveDomainIdForFilter } from '@/lib/domain';
 
 The `description` field is what Claude sees when deciding whether to invoke the skill. Make it specific — "Use when X" beats "About X". 27 skills migrated cleanly from `~/.openclaw/skills/` to `~/Work/clawd-workspace/skills/` with no edits needed.
 
+## Honcho vs Claude Code auto-memory — pick a lane
+
+If you adopt [Honcho](https://honcho.ai) (or similar cross-agent memory service) on top of Claude Code's built-in auto-memory, you end up with two systems writing into "the same" place. They don't conflict at the file level, but they will compete for the agent's attention and you'll wonder why facts you taught one don't surface in the other.
+
+The split that works:
+
+| Layer | Where it lives | Responsibility |
+| --- | --- | --- |
+| **Claude Code auto-memory** | `<cwd>/MEMORY.md` + `<cwd>/memory/*.md` | **Local to a workspace.** Facts that only matter while operating from this directory. Project context, feedback, preferences specific to this codebase. Loaded automatically by the `claude_code` preset every turn. |
+| **Honcho (or equivalent)** | External service, queried via MCP | **Cross-agent, cross-workspace shared.** "Which agent knows what about whom," peer cards, conversational history that needs to survive across many different `cwd`s. Queried on demand, not auto-loaded. |
+
+A useful test: *if I switch from `cwd=~/Work/ConvergeKit` to `cwd=~/Work/Cut-and-Etch`, should this fact follow me?* If yes → Honcho. If no → workspace-local `memory/`.
+
+If you only use Claude Code auto-memory, you don't need Honcho at all — and you save yourself an MCP server. If you only use Honcho, delete the workspace-local `memory/` dirs and use `MEMORY.md` as a tiny pointer to "ask Honcho for X". Pick one as primary and document it; running both without rules is the worst option.
+
+The bridge in this tutorial uses Claude Code auto-memory as the primary, with Honcho as an optional cross-agent layer for shared knowledge. The persona's `CLAUDE.md` should explicitly say which one to consult first.
+
 ## Daily memory notes
 
 `memory/2026-MM-DD.md` files are the agent's "diary" — what it did today, what it learned, what blockers came up. The agent writes these unprompted at session boundaries. Don't pre-create them; let them emerge.
